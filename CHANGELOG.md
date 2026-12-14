@@ -6,6 +6,9 @@ All notable user-facing changes to this project should be documented here.
 
 ### Added
 
+- Added checkboxes in the **Sessions** list so one or more nights can be excluded from OSC, narrowband, and mosaic stacks, including low-disk mosaics. The selection is saved in the project, and disabled sessions remain editable.
+- Added a rebuild check in **Run in Siril** after changing the session selection. Combined sequences for comparisons use a fresh workspace to keep earlier stacks from contributing frames.
+
 - Added **Discard Failed/Cancelled Run...** to select and explicitly discard an inactive low-disk bundle without removing session folders. Confirmation explains the loss of resume data and logs; project/run validation, input/final protection and the runner's lock prevent unsafe or active-run deletion.
 - Added live low-disk startup feedback with verified file counts, GiB read, and elapsed time, plus calibration-library and resume-check status in the application and Siril progress display.
 - Added a startup notice to `osc-multi-night-stacking-v1.2.py` recommending `Rolandet-OSC-Stacking.py`; dismissing it continues into the existing v1.2 application.
@@ -30,6 +33,8 @@ All notable user-facing changes to this project should be documented here.
 - Added generated-script coverage for enabled/disabled single-session, multi-session, and mosaic distortion-correction workflows, including legacy project migration and packed-sequence compatibility.
 
 ### Changed
+
+- Updated the master release script `Rolandet-OSC-Stacking.py` to version 3.0.3 and created the matching `osc-multi-night-with-mosiac-extract-HaOIII-stacking-v3.0.3.py`.
 - Low-disk GZIP2 background-extraction and registration checks now estimate output sizes from up to 24 existing compressed RGB32 frames, using the least compressible sample plus growth and stage margins. The configured free-space reserve remains unchanged; unsuitable samples, input copies and uncompressed final products retain uncompressed budgets. Disk-space messages distinguish estimated additional free space from the conservative total footprint. Rebuild exported scripts to update their captured workers.
 
 - Updated the window title and About dialog to display version `3.0.2` in both the active development script and `Rolandet-OSC-Stacking.py`.

@@ -5,7 +5,7 @@
 # PARTICULAR PURPOSE. See the GNU General Public License for more details.
 # See <https://www.gnu.org/licenses/>.
 """
-Multi-Night Stacking for Siril 1.4 (PyQt6) - with Siril console integration (sirilpy) - version 3.0.2
+Multi-Night Stacking for Siril 1.4 (PyQt6) - with Siril console integration (sirilpy) - version 3.0.3
 
 What's inside:
 - JSON projects (persist drizzle options + 2-pass flag); new project starts with one session.
@@ -35,6 +35,7 @@ import ast
 import math
 import shlex
 import stat
+import tempfile
 import uuid
 from dataclasses import dataclass, asdict, field
 from pathlib import Path
@@ -469,12 +470,16 @@ class Session:
 
     # Panels belonging to this session
     panels: List[Panel] = field(default_factory=list)
+    enabled: bool = True
 
     def to_dict(self) -> Dict:
         d = asdict(self)
         d["panels"] = [p.to_dict() for p in self.panels]
         d["ha_oiii"] = self.ha_oiii.to_dict()
         d["sii_oiii"] = self.sii_oiii.to_dict()
+        if self.enabled:
+            # Keep all-enabled low-disk signatures compatible with existing projects.
+            d.pop("enabled")
         return d
 
     @staticmethod
@@ -495,6 +500,7 @@ class Session:
             master_dark_flat=d.get("master_dark_flat") or d.get("master_darkflat"),
             work_subdir=d.get("work_subdir"),
             panels=[Panel.from_dict(x) for x in d.get("panels", [])],
+            enabled=bool(d.get("enabled", True)),
         )
 
 
@@ -607,6 +613,10 @@ class Project:
     nb_luminance_combine: bool = False
 
     allow_uncalibrated: bool = False  # NEW: allow building/running with no cals (warn)
+
+    @property
+    def enabled_sessions(self) -> list[Session]:
+        return [session for session in self.sessions if session.enabled]
 
     def to_dict(self) -> Dict:
         nb_channel_balance_mode = normalize_nb_channel_balance_mode(
@@ -997,7 +1007,7 @@ def _first_readable_light_geometry(paths) -> tuple[str, int, int] | None:
 def _mosaic_light_path_candidates(p) -> list[tuple[str, list[str]]]:
     """Return candidate light paths for every populated mosaic panel/session."""
     candidates_by_owner: list[tuple[str, list[str]]] = []
-    for sess in getattr(p, "sessions", []) or []:
+    for sess in p.enabled_sessions:
         panels = getattr(sess, "panels", []) or []
         if panels:
             for panel in panels:
@@ -2039,7 +2049,7 @@ class LowDiskMosaicPlan:
             settings.pop(key, None)
         settings["effective_masters"] = [
             [index, panel.panel_id, [str(value) if value else None for value in _resolve_cal_paths(project, session, panel)]]
-            for index, session in enumerate(project.sessions) for panel in session.panels
+            for index, session in enumerate(project.sessions) if session.enabled for panel in session.panels
         ]
         return hashlib.sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()
 
@@ -2256,6 +2266,8 @@ class LowDiskMosaicPlan:
         panels = {}
         used_destinations = set()
         for index, sess in enumerate(self.project.sessions):
+            if not sess.enabled:
+                continue
             seen = set()
             for pan in sess.panels:
                 if not pan.lights:
@@ -2640,11 +2652,36 @@ def _write_project_json(path, data):
             pass  # A locked temporary file must not mask the original save error.
 
 
+NO_ENABLED_SESSIONS = "Check at least one session in the Sessions list."
+SESSION_SELECTION_PREFIX = "# OSC_DISABLED_SESSIONS "
+
+
+def session_selection_header(project: Project) -> str:
+    disabled = [(index, session.name, session.work_subdir)
+                for index, session in enumerate(project.sessions) if not session.enabled]
+    if not disabled:
+        return ""
+    digest = hashlib.sha256(json.dumps(disabled).encode("utf-8")).hexdigest()
+    return SESSION_SELECTION_PREFIX + digest
+
+
+def validate_script_session_selection(script: Path, project: Project) -> None:
+    with script.open(encoding="utf-8-sig") as stream:
+        header = stream.readline().rstrip()
+    recorded = header if header.startswith(SESSION_SELECTION_PREFIX) else ""
+    if recorded != session_selection_header(project):
+        raise ValueError("Session selection changed. Click 'Build Siril Script' before running.")
+
+
 class SirilCommandBuilder:
-    def __init__(self, project: Project): self.project = project
+    def __init__(self, project: Project):
+        self.project = project
+        self._subset_work: Optional[Path] = None
 
     def _nb_sequence_work_dir(self, work: Path) -> Path:
-        sessions = getattr(self.project, "sessions", []) or []
+        if self._subset_work is not None:
+            return self._subset_work
+        sessions = self.project.enabled_sessions
         if sessions:
             first = sessions[0]
             session_dir = getattr(first, "work_subdir", None) or getattr(first, "name", None) or "Session 1"
@@ -3546,7 +3583,7 @@ class SirilCommandBuilder:
         oiii_source_seqs: dict[str, list[tuple[str, str]]] = {key: [] for key in NB_GROUP_KEYS}
         oiii_source_counts: dict[str, int] = {key: 0 for key in NB_GROUP_KEYS}
         broadband_seqs: list[tuple[str, str]] = []
-        for sess in p.sessions:
+        for sess in p.enabled_sessions:
             sess_root = (work / (sess.work_subdir or sess.name)).resolve()
             process_dir = (sess_root / "process").resolve()
             L.append(f"# ---------------- NB Session: {sess.name} ----------------")
@@ -3713,7 +3750,7 @@ class SirilCommandBuilder:
         panel_oiii_source_counts: dict[str, int] = {key: 0 for key in NB_GROUP_KEYS}
         broadband_panel_seqs: dict[str, list[tuple[str, str]]] = {}
 
-        for sess in p.sessions:
+        for sess in p.enabled_sessions:
             sess_root = (work / (sess.work_subdir or sess.name)).resolve()
             for panel in getattr(sess, "panels", []) or []:
                 pid = getattr(panel, "panel_id", None) or "Panel"
@@ -3905,6 +3942,30 @@ class SirilCommandBuilder:
         return "\n".join(L)
 
     def build(self) -> str:
+        p = self.project
+        if p.sessions and not p.enabled_sessions:
+            raise ValueError(NO_ENABLED_SESSIONS)
+        header = session_selection_header(p)
+        self._subset_work = None
+        if header and p.storage_policy != "min_disk":
+            if not p.working_dir:
+                raise ValueError("Working directory not set.")
+            work = Path(p.working_dir).resolve()
+            # The legacy builders scan prepared folders, which may contain frames from prior runs.
+            disabled_roots = {(work / (s.work_subdir or s.name)).resolve()
+                              for s in p.sessions if not s.enabled}
+            for session in p.enabled_sessions:
+                if (work / (session.work_subdir or session.name)).resolve() in disabled_roots:
+                    raise ValueError(
+                        f"{session.name} shares a working folder with a disabled session. "
+                        "Assign separate Working Subdirs and prepare the working directory again."
+                    )
+            work.mkdir(parents=True, exist_ok=True)
+            self._subset_work = Path(tempfile.mkdtemp(prefix=".osc_subset_", dir=work))
+        script = self._build()
+        return f"{header}\n{script}" if header else script
+
+    def _build(self) -> str:
         """
         Build a Siril .ssf for non-mosaic projects.
         (Mosaic projects are delegated to _build_mosaic_phase1().)
@@ -3986,12 +4047,11 @@ class SirilCommandBuilder:
                 n += sum(1 for _ in dirpath.glob(pat))
             return n
 
-        session_roots: list[Path] = []
+        sessions = p.enabled_sessions
         lights_counts: list[int] = []
         total_lights = 0
-        for sess in p.sessions:
+        for sess in sessions:
             root = (work / (sess.work_subdir or sess.name)).resolve()
-            session_roots.append(root)
             n = _count_frames(root / "lights")
             lights_counts.append(n)
             total_lights += n
@@ -4007,13 +4067,11 @@ class SirilCommandBuilder:
             return ""
 
         # Track where pp_light sequences live for global merge/stack
-        pp_seqs: list[tuple[str, str]] = []
-        produced_flat: dict[str, bool] = {}
+        pp_seqs: list[tuple[str, str, bool]] = []
 
-        any_session = False
 
         # ---------- Per-session phase: build masters, lights prep, calibrate ----------
-        for i, sess in enumerate(p.sessions):
+        for i, sess in enumerate(sessions):
             sess_root   = (work / (sess.work_subdir or sess.name)).resolve()
             bias_dir    = (sess_root / "bias").resolve()
             darks_dir   = (sess_root / "darks").resolve()
@@ -4099,7 +4157,6 @@ class SirilCommandBuilder:
                                         rgb_equal=False, output_norm=False))
                 L.append("cd .."); L.append("")
                 made_pp_flat = True
-                produced_flat[sess.name] = True
 
             # Lights → process (with packing if chosen)
             if not have_lights:
@@ -4184,11 +4241,13 @@ class SirilCommandBuilder:
                 L.append("")
                 seq_name = "bkg_pp_light"
 
-            pp_seqs.append((process_dir.as_posix(), seq_name))
-            any_session = True
+            pp_seqs.append((process_dir.as_posix(), seq_name, made_pp_flat))
 
         # ---------- Global register/stack ----------
-        if not (any_session and pp_seqs):
+        if not pp_seqs:
+            if self._subset_work is not None:
+                raise ValueError("No prepared light frames in the checked sessions. "
+                                 "Prepare the working directory before building.")
             L.append("# No sessions with usable lights were found to stack.")
             L.append("")
             L.append("setfindstar reset")
@@ -4197,7 +4256,9 @@ class SirilCommandBuilder:
             return "\n".join(L)
 
         L.append("# ---------------- Global Registration & Stacking ----------------")
-        base_dir, _ = pp_seqs[0]
+        base_dir = pp_seqs[0][0]
+        if self._subset_work is not None and len(pp_seqs) > 1:
+            base_dir = self._subset_work.as_posix()
         L.append(f'cd "{base_dir}"')
 
         reg_flags    = " -layer=0" + (" -2pass" if p.two_pass else "")
@@ -4209,8 +4270,7 @@ class SirilCommandBuilder:
 
         if len(pp_seqs) == 1:
             # Single session
-            sess = p.sessions[0]
-            reg_target = pp_seqs[0][1]
+            _, reg_target, made_pp_flat = pp_seqs[0]
             stack_target = f"r_{reg_target}"
 
             if distortion_enabled:
@@ -4219,7 +4279,7 @@ class SirilCommandBuilder:
             if p.drizzle_enabled and not p.two_pass:
                 # Drizzle fast-path (no seqapplyreg) – add -flat as weight if available
                 flat_opt = ""
-                if produced_flat.get(sess.name, False):
+                if made_pp_flat:
                     flat_opt = " -flat=pp_flat_stacked"
                 elif p.use_master_library:
                     flat_opt = " -flat=$defflat"
@@ -4247,7 +4307,7 @@ class SirilCommandBuilder:
                     ))
         else:
             # Multi-session: merge -> register/stack
-            inputs = " ".join([f'"{folder}/{seq}"' for (folder, seq) in pp_seqs])
+            inputs = " ".join([f'"{folder}/{seq}"' for folder, seq, _ in pp_seqs])
             L.append(f"merge {inputs} all_sessions")
 
             if distortion_enabled:
@@ -4285,8 +4345,11 @@ class SirilCommandBuilder:
         else:
             L.append("load final_stacked.fit")
         L.append("mirrorx -bottomup")
-        L.append(f'save "../../{proj_slug}_final.fit"')
-        L.append(f'# Final output: ../../{proj_slug}_final.fit')
+        final_path = f"../../{proj_slug}_final.fit"
+        if self._subset_work is not None:
+            final_path = (work / f"{proj_slug}_final.fit").as_posix()
+        L.append(f'save "{final_path}"')
+        L.append(f'# Final output: {final_path}')
         # L.append(f'cd "{base_dir}"')
 
         # Footer
@@ -4369,7 +4432,7 @@ class SirilCommandBuilder:
         produced: list[str] = []
 
         # -------- Iterate sessions -> panels --------
-        for sess in p.sessions:
+        for sess in p.enabled_sessions:
             sess_root = (work / (sess.work_subdir or sess.name)).resolve()
             panels = list(getattr(sess, "panels", []) or [])
             if not panels:
@@ -4570,6 +4633,9 @@ class SirilCommandBuilder:
                 any_panel = True
 
         if not any_panel:
+            if self._subset_work is not None:
+                raise ValueError("No prepared panel lights in the checked sessions. "
+                                 "Prepare the working directory before building.")
             L.append("# No panels with usable lights were found.")
             L.append("")
             L.append("setfindstar reset")
@@ -4587,10 +4653,13 @@ class SirilCommandBuilder:
         # ---- Phase 1B: cross-session merge and stack, per panel ----
         L.append(f"# ---- Phase 1B: cross-session merge and stack, per panel ----")
         L.append("")
-        for pid, seqs in panel_seq_map.items():
+        for index, (pid, seqs) in enumerate(panel_seq_map.items(), start=1):
             # Work in the first seq's process directory
             first_seq = Path(seqs[0])
             proc_dir = first_seq.parent  # .../Session X/<panel>/process
+            if self._subset_work is not None and len(seqs) > 1:
+                proc_dir = self._subset_work / f"p{index}"
+                proc_dir.mkdir()
             L.append(f"# ---- Panel {pid} ----")
             L.append(f'cd "{proc_dir.as_posix()}"')
             # Ensure intermediate outputs (merge/register) respect the user compression setting.
@@ -4651,6 +4720,7 @@ class SirilCommandBuilder:
             safe_slug=safe_slug,
             feather_px=feather_px,
             overlap_norm=overlap_norm,
+            sequence_work=self._subset_work,
         )
 
         return "\n".join(L)
@@ -4665,7 +4735,8 @@ def emit_phase2_mosaic(
     set_comp_if_needed,          # fn(L, comp_state_ref, desired_state)
     safe_slug,                   # fn(name)->safe slug
     feather_px,                  # int pixels for -feather
-    overlap_norm                 # bool for -overlap_norm
+    overlap_norm,
+    sequence_work=None,
 ):
     """
     Phase 2: WCS-based mosaic stitching.
@@ -4729,9 +4800,9 @@ def emit_phase2_mosaic(
         return
 
     # Use the first panel's existing process directory as the working folder
-    mosaic_dir = Path(finals[0]).parent
+    mosaic_dir = sequence_work or Path(finals[0]).parent
     L.append(f'cd "{mosaic_dir.as_posix()}"')
-    L.append("# Using existing process directory for mosaic assembly.")
+    L.append("# Working directory for mosaic assembly.")
 
     # --- Build mosaic sequence directly from per-panel finals (no merge) ---
     # Optional: keep honoring the user’s Global Reference by reordering 'finals' first
@@ -6029,7 +6100,11 @@ class ProjectWidget(QtWidgets.QWidget):
         self.lbl_nb_fixed.setStyleSheet("color: #666666;")
 
         # Sessions list + editor (existing)
-        self.sessions_list       = QtWidgets.QListWidget()
+        self.sessions_list = QtWidgets.QListWidget()
+        self.sessions_list.setToolTip(
+            "Uncheck sessions to skip their lights, calibration frames, and panels. "
+            "Build a new Siril script after changing the selection."
+        )
         self.btn_add_sess        = QtWidgets.QPushButton("Add Session")
         self.btn_remove_sess     = QtWidgets.QPushButton("Remove Session")
         self.btn_dup_sess        = QtWidgets.QPushButton("Duplicate Session")
@@ -6365,6 +6440,7 @@ class ProjectWidget(QtWidgets.QWidget):
         sessions_box.setSizePolicy(QtWidgets.QSizePolicy.Policy.Preferred,
                            QtWidgets.QSizePolicy.Policy.Preferred)
         sv = QtWidgets.QVBoxLayout(sessions_box)
+        sv.addWidget(QtWidgets.QLabel("Check the sessions to include in the stack."))
         sv.addWidget(self.sessions_list, 1)
         sbtns = QtWidgets.QHBoxLayout()
         sbtns.addWidget(self.btn_add_sess)
@@ -6504,6 +6580,7 @@ class ProjectWidget(QtWidgets.QWidget):
         self.btn_discard_low_disk.clicked.connect(self.discard_failed_low_disk_run)
 
         self.sessions_list.currentRowChanged.connect(self.load_selected_session)
+        self.sessions_list.itemChanged.connect(self._on_session_inclusion_changed)
         self.session_editor.changed.connect(self.update_current_session)
         self.session_editor.changed.connect(self._on_frame_sources_changed)
         self.session_editor.changed.connect(self.mark_dirty)
@@ -6774,11 +6851,11 @@ class ProjectWidget(QtWidgets.QWidget):
                 counts[key] += len(getattr(group, "lights", []) or [])
 
         if bool(getattr(p, "mosaic_enabled", False)):
-            for sess in getattr(p, "sessions", []) or []:
+            for sess in p.enabled_sessions:
                 for panel in getattr(sess, "panels", []) or []:
                     add_counts(panel)
         else:
-            for sess in getattr(p, "sessions", []) or []:
+            for sess in p.enabled_sessions:
                 add_counts(sess)
         return counts
 
@@ -7331,7 +7408,7 @@ class ProjectWidget(QtWidgets.QWidget):
             self.cmb_mosaic_ref.clear()
             # Build choices
             items: list[str] = []
-            for s in p.sessions:
+            for s in p.enabled_sessions:
                 items.append(f"{s.name} / BestFrame")
                 for pan in getattr(s, "panels", []) or []:
                     pid = pan.panel_id or "A1"
@@ -7685,7 +7762,7 @@ class ProjectWidget(QtWidgets.QWidget):
             # sessions list
             self.sessions_list.clear()
             for s in p.sessions:
-                self.sessions_list.addItem(s.name)
+                self.sessions_list.addItem(self._session_item(s))
             if p.sessions:
                 self.sessions_list.setCurrentRow(0)
                 self._loading_session = True
@@ -7942,11 +8019,32 @@ class ProjectWidget(QtWidgets.QWidget):
             )
 
     # ---------------- sessions ----------------
+    @staticmethod
+    def _session_item(session: Session) -> QtWidgets.QListWidgetItem:
+        item = QtWidgets.QListWidgetItem(session.name)
+        item.setFlags(item.flags() | QtCore.Qt.ItemFlag.ItemIsUserCheckable)
+        item.setCheckState(QtCore.Qt.CheckState.Checked if session.enabled else QtCore.Qt.CheckState.Unchecked)
+        return item
+
+    def _on_session_inclusion_changed(self, item: QtWidgets.QListWidgetItem):
+        row = self.sessions_list.row(item)
+        if not 0 <= row < len(self.project.sessions):
+            return
+        session = self.project.sessions[row]
+        enabled = item.checkState() == QtCore.Qt.CheckState.Checked
+        if session.enabled == enabled:
+            return  # A name edit also emits itemChanged.
+        session.enabled = enabled
+        self._refresh_global_ref_choices(self.cmb_mosaic_ref.currentText())
+        self._update_feather_from_overlap()
+        self._update_nb_oiii_weights_label()
+        self.mark_dirty()
+
     def add_session(self):
         new_sess = Session(name=f"Session {len(self.project.sessions)+1}")
         self.project.sessions.append(new_sess)
         self._apply_recommended_distortion_default()
-        self.sessions_list.addItem(new_sess.name)
+        self.sessions_list.addItem(self._session_item(new_sess))
         self.sessions_list.setCurrentRow(self.sessions_list.count()-1)
 
         self._loading_session = True
@@ -8039,7 +8137,7 @@ class ProjectWidget(QtWidgets.QWidget):
             # cleanup finish first so Session 1 behaves like every other session.
             new_sess = Session(name="Session 1")
             self.project.sessions.append(new_sess)
-            self.sessions_list.addItem(new_sess.name)
+            self.sessions_list.addItem(self._session_item(new_sess))
             self.sessions_list.setCurrentRow(0)
 
             self._loading_session = True
@@ -8069,7 +8167,7 @@ class ProjectWidget(QtWidgets.QWidget):
         copy.name = f"{orig.name} (copy)"
         self.project.sessions.insert(row+1, copy)
         self._apply_recommended_distortion_default()
-        self.sessions_list.insertItem(row+1, copy.name)
+        self.sessions_list.insertItem(row+1, self._session_item(copy))
         self.sessions_list.setCurrentRow(row+1)
         self._loading_session = True
         try: self.session_editor.from_session(copy)
@@ -8265,6 +8363,7 @@ class ProjectWidget(QtWidgets.QWidget):
         if 0 <= row < len(self.project.sessions):
             old = self.project.sessions[row]
             new = self.session_editor.to_session()
+            new.enabled = old.enabled
             # Preserve panels from the existing session
             new.panels = getattr(old, "panels", [])
             self.project.sessions[row] = new
@@ -8321,9 +8420,14 @@ class ProjectWidget(QtWidgets.QWidget):
         # Do not let this operational action mark the project dirty
         was_dirty = getattr(self, "_dirty", False)
         self._suspend_dirty = True
+        list_enabled = self.sessions_list.isEnabled()
+        self.sessions_list.setEnabled(False)
         try:
             self.push_to_model()  # read UI → model without affecting dirty
             p = self.project
+            if not p.enabled_sessions:
+                QtWidgets.QMessageBox.warning(self, "Prepare", NO_ENABLED_SESSIONS)
+                return
             if not p.working_dir:
                 QtWidgets.QMessageBox.warning(self, "Prepare", "Please set a working directory.")
                 return
@@ -8346,7 +8450,7 @@ class ProjectWidget(QtWidgets.QWidget):
                     "The working directory is ready. Low disk usage creates input aliases as each stage starts; no separate session copies are needed. Build the script next.")
                 return
             entries = []
-            for sess in p.sessions:
+            for sess in p.enabled_sessions:
                 if getattr(p, "mosaic_enabled", False):
                     # panel-aware gather
                     for pan in getattr(sess, "panels", []) or []:
@@ -8408,6 +8512,7 @@ class ProjectWidget(QtWidgets.QWidget):
                 print(f"Automatic feathering refresh error: {e}")
         finally:
             # restore original dirty state and lift the guard
+            self.sessions_list.setEnabled(list_enabled)
             self._suspend_dirty = False
             self._dirty = was_dirty
 
@@ -8496,7 +8601,7 @@ class ProjectWidget(QtWidgets.QWidget):
         When 'Use Siril Master Library' is ON, we assume Siril provides $defbias/$defdark/$defflat
         (and dark-flats as needed) at runtime; we treat those as available here.
         """
-        sessions = list(getattr(p, "sessions", []) or [])
+        sessions = p.enabled_sessions
         if not sessions:
             return True
 
@@ -8749,6 +8854,9 @@ class ProjectWidget(QtWidgets.QWidget):
         try:
             self.push_to_model()  # copy UI → model (must NOT clear _dirty)
             p = self.project
+            if not p.enabled_sessions:
+                QtWidgets.QMessageBox.warning(self, "Build Siril Script", NO_ENABLED_SESSIONS)
+                return
             if getattr(p, "mosaic_enabled", False) and getattr(p, "link_feather_to_overlap", True):
                 # Never build with a stale pixel value while automatic mode is selected.
                 if not self._update_feather_from_overlap(
@@ -8764,7 +8872,7 @@ class ProjectWidget(QtWidgets.QWidget):
             # --- NEW: warn if any mosaic panels have no lights ---
             if getattr(p, "mosaic_enabled", False) and not getattr(p, "nb_extraction_enabled", False):
                 missing = []
-                for s in p.sessions:
+                for s in p.enabled_sessions:
                     for pan in getattr(s, "panels", []) or []:
                         if not getattr(pan, "lights", []):
                             missing.append(f"{s.name} / {pan.panel_id or 'A1'}")
@@ -8924,12 +9032,20 @@ class ProjectWidget(QtWidgets.QWidget):
         finally:
             self._suspend_dirty = False
         p = self.project
+        if not p.enabled_sessions:
+            QtWidgets.QMessageBox.warning(self, "Run", NO_ENABLED_SESSIONS)
+            return
         if not p.working_dir:
             QtWidgets.QMessageBox.warning(self, "Run", "Please set a working directory.")
             return
         script_path = Path(p.working_dir) / "run_project.ssf"
         if not script_path.exists():
             QtWidgets.QMessageBox.warning(self, "Run", "Script not found. Click 'Build Siril Script' first.")
+            return
+        try:
+            validate_script_session_selection(script_path, p)
+        except (OSError, ValueError) as exc:
+            QtWidgets.QMessageBox.critical(self, "Run", str(exc))
             return
         proceed = self._validate_calibration_or_warn(p, show_nb_fallback_notice=False)
         if not proceed:
@@ -9478,7 +9594,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def __init__(self):
         super().__init__()
         self._suppress_resize_dirty = True
-        self.setWindowTitle("OSC Multi-Night Stacking (Siril 1.4) Version 3.0.2")
+        self.setWindowTitle("OSC Multi-Night Stacking (Siril 1.4) Version 3.0.3")
 
         self.proj_widget = ProjectWidget()
         self.setCentralWidget(self.proj_widget)
@@ -9518,7 +9634,7 @@ class MainWindow(QtWidgets.QMainWindow):
         help_menu.addAction(about_action)
         about_action.triggered.connect(lambda: QtWidgets.QMessageBox.information(
             self, "About",
-            "OSC Multi-Night Stacking for Siril 1.4 (PyQt6) Version 3.0.2\n"
+            "OSC Multi-Night Stacking for Siril 1.4 (PyQt6) Version 3.0.3\n"
             "• Drizzle: Scaling, Pixel Fraction, Kernel\n"
             "• 2-pass registration toggle\n"
             "• Global stacking options (winsorized, sigma, or GESDT rejection; mean; median)\n"

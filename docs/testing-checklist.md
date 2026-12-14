@@ -14,8 +14,8 @@ Use this checklist before considering code changes complete. For documentation-o
 
 `tests/test_review_safety.py` checks session cleanup boundaries (including a native Windows junction and confirmation-time changes), NUL-terminated console snapshots in both app and exported workers, atomic project save failures during writing/flushing/replacement, and CLI abort with stale-timer protection and a real verbose child that ignores stop requests. These checks use temporary data and do not run Siril image processing.
 
-- [ ] Run Python syntax checks, for example `python -m py_compile osc-multi-night-with-mosiac-extract-HaOIII-stacking-v3.0.2.py`.
-- [ ] Confirm `Rolandet-OSC-Stacking.py` remains source-equivalent to the active v3.0.2 script with `tests/test_script_sync.py`.
+- [ ] Run Python syntax checks, for example `python -m py_compile osc-multi-night-with-mosiac-extract-HaOIII-stacking-v3.0.3.py`.
+- [ ] Confirm `Rolandet-OSC-Stacking.py` remains source-equivalent to the active v3.0.3 script with `tests/test_script_sync.py`.
 - [ ] Run `python -B -m unittest discover -s tests -p "test_*.py" -v`.
 - [ ] Confirm no hard-coded local-only paths were introduced.
 - [ ] Confirm Windows path handling still works.

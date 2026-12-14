@@ -1,12 +1,12 @@
-# Current Features - osc-multi-night-with-mosiac-extract-HaOIII-stacking-v3.0.2.py
+# Current Features - osc-multi-night-with-mosiac-extract-HaOIII-stacking-v3.0.3.py
 
-Source reviewed: `osc-multi-night-with-mosiac-extract-HaOIII-stacking-v3.0.2.py`
+Source reviewed: `osc-multi-night-with-mosiac-extract-HaOIII-stacking-v3.0.3.py`
 
 `osc-multi-night-stacking-v2.1.py` and `osc-multi-night-with-mosiac-stacking-v2.2.py` are locked historical versions. Do not edit them unless the user explicitly asks for changes to those locked versions.
 
 ## Summary
 
-`osc-multi-night-with-mosiac-extract-HaOIII-stacking-v3.0.2.py` is a single-file PyQt6 desktop application for building and running Siril 1.4 OSC multi-night stacking projects. It supports JSON projects, session-based and panel-based organization, Siril `.ssf` script generation, optional Siril Python API execution, `siril-cli` fallback execution, experimental mosaic processing, and optional Ha/OIII and SII/OIII narrowband extraction. When narrowband extraction is enabled, it generates the narrowband final instead of the normal OSC RGB final.
+`osc-multi-night-with-mosiac-extract-HaOIII-stacking-v3.0.3.py` is a single-file PyQt6 desktop application for building and running Siril 1.4 OSC multi-night stacking projects. It supports JSON projects, session-based and panel-based organization, Siril `.ssf` script generation, optional Siril Python API execution, `siril-cli` fallback execution, experimental mosaic processing, and optional Ha/OIII and SII/OIII narrowband extraction. When narrowband extraction is enabled, it generates the narrowband final instead of the normal OSC RGB final.
 
 ## Core project model
 
@@ -30,6 +30,10 @@ The project model stores:
 - Whether uncalibrated runs are allowed.
 
 ## Session and panel models
+
+Each row in the **Sessions** list has a checkbox. Uncheck a session to exclude its lights, calibration frames, panels, and filter groups. Disabled sessions stay editable, and the selection is saved with the project. Older projects open with every session checked.
+
+After changing the selection, click **Build Siril Script** before running. If a newly checked session has never been prepared, run **Prepare Working Directory** first. For comparisons, ordinary scripts use a fresh `.osc_subset_*` working folder for combined sequences, and low-disk mosaics use their usual isolated run bundle. The final image uses the usual project output filename.
 
 Each session stores lights, bias, darks, flats, dark-flats, optional master bias/dark/flat/dark-flat overrides, an optional working subdirectory, and optional mosaic panels.
 
@@ -130,7 +134,7 @@ In v3.0 narrowband mode, the same background extraction controls are reused afte
 
 ## Narrowband extraction behavior in v3.0
 
-When `Ha/SII and OIII Extraction` is enabled in `osc-multi-night-with-mosiac-extract-HaOIII-stacking-v3.0.2.py`, generated scripts:
+When `Ha/SII and OIII Extraction` is enabled in `osc-multi-night-with-mosiac-extract-HaOIII-stacking-v3.0.3.py`, generated scripts:
 
 - Calibrate narrowband lights as CFA and do not emit `-debayer`.
 - Run `seqextract_HaOIII pp_light -resample=ha` for Ha/OIII and SII/OIII filter groups.
