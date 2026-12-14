@@ -1,12 +1,21 @@
 # OSC Multi-Night Stacking — Siril 1.4 Python Application Script
 
-**Version 3.0**
+**Version 3.0.3**
 
 ### Overview
 **OSC Multi-Night Stacking** is a **Python + PyQt6 GUI** Siril application script that automates the creation of Siril 1.4 scripts for multi-night deep-sky stacking projects using Siril-style directory layouts.  
 It provides a Sirilic-like interface using the new Siril Python API that is fully portable, written in Python, and designed for users who capture multiple nights of imaging data and want a one-click way to generate correct Siril processing pipelines.
 
 **Note: Siril 1.4 or later is required **
+
+---
+
+## What's New in v3.0.3
+
+- **Exclude sessions from a stack.** In the **Sessions** list, uncheck one or more nights to compare stacks and identify a dataset that may be affecting image quality. This works with OSC, narrowband, and mosaic projects, including low-disk mosaics. Disabled sessions keep their frames and settings, and the checkboxes are saved with the project. Projects saved before v3.0.3 open with every session checked.
+- The processing tabs resize to fit their controls, so **Sessions** and **Panels** move up when you select a shorter tab.
+
+To compare results, save a copy of your baseline FITS file, uncheck the sessions you want to test, then click **Build Siril Script** and **Run in Siril**. Comparison runs use the standard output filename. If you re-enable a session that has never been prepared, run **Prepare Working Directory** before building.
 
 ---
 ## ✨New Feature Release (v3.0)
@@ -137,7 +146,7 @@ ProjectRoot/
 
 ## ⚡ Quick-Start — Running from Siril 1.4
 
-> Use this 7-step guide to run the Multi-Night Stacking Python Application and process all of your sessions in Siril 1.4.
+> Use this 7-step guide to run the Multi-Night Stacking Python Application and process the checked sessions in Siril 1.4.
 
 ### 🧰 Requirements
 - **Siril 1.4** (with Python scripting enabled)  
@@ -147,7 +156,7 @@ ProjectRoot/
 
 ### 🪄 Steps
 
-1. **Downlaod osc-multi-night-stacking.py**
+1. **Download [Rolandet-OSC-Stacking.py](Rolandet-OSC-Stacking.py)**
    - Place the script in your Siril Scripts directory.
    - Refer to the [Siril 1.4 doc](https://siril.readthedocs.io/en/latest/preferences/preferences_gui.html#scripts) on how to set a Siril Scripts directoey. 
    
@@ -178,13 +187,13 @@ ProjectRoot/
      ...
      ```
 6. **Generate Siril Script**  
-   - Confirm features and option settings.
+   - Confirm the processing options and check the sessions you want to include.
    - Click **Build Siril Script**
    - The application writes its `.ssf` script file into the *working directory*   
 
 7. **Run Siril Script**
 
-- Click the **Run Siril Script** button in the main window.  
+- Click **Run in Siril** in the main window. For low-disk mosaics, click **Run / Resume in Siril**.
 - The application automatically executes the configured **`run_project.ssf`** Siril script via the Siril Python API or uses the **`siril-cli`** as a backup
 - Progress and script output appear in the console log panel in Siril and in a log file in the *working directory*
 - When finished, your combined stack is saved automatically as **`[ProjectName]_final.fit`** and loaded into Siril. In narrowband extraction mode, the final filename includes the selected palette, for example **`[ProjectName]_HOO_final.fit`**, **`[ProjectName]_SHO_final.fit`**, or **`[ProjectName]_HSO_final.fit`**.

@@ -71,6 +71,8 @@ All notable user-facing changes to this project should be documented here.
 
 ### Fixed
 
+- Made the processing tabs resize to the selected tab's contents so the Sessions and Panels boxes move up when a shorter tab is selected.
+
 - Restricted session removal and **Remove Data (All Sessions)** to validated subdirectories of the project working folder. Project-root/outside paths, the managed low-disk container, and directory links/junctions are refused; targets are rechecked after confirmation before deletion.
 - Fixed low-disk log capture repeatedly appending the full Siril console snapshot by stripping the shared-memory response's terminating NUL before comparing snapshots.
 - Fixed non-managed CLI abort hanging on unread stdout. Output continues draining while interrupt/terminate/kill escalation runs; delayed callbacks are tied to the original process, and normal reader completion performs teardown.

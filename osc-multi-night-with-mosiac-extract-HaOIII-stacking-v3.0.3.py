@@ -5835,6 +5835,56 @@ class MosaicPreviewDialog(QtWidgets.QDialog):
         QtCore.QTimer.singleShot(0, self._fit)
 
 
+class CurrentPageTabWidget(QtWidgets.QTabWidget):
+    """Size the tab pane vertically to the currently selected page."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setSizePolicy(QtWidgets.QSizePolicy.Policy.Preferred,
+                           QtWidgets.QSizePolicy.Policy.Maximum)
+        self.currentChanged.connect(self.updateGeometry)
+
+    def _frame_size(self, page_size: QtCore.QSize) -> QtCore.QSize:
+        option = QtWidgets.QStyleOptionTabWidgetFrame()
+        self.initStyleOption(option)
+        contents = page_size + QtCore.QSize(0, self.tabBar().sizeHint().height())
+        return self.style().sizeFromContents(
+            QtWidgets.QStyle.ContentsType.CT_TabWidget, option, contents, self
+        )
+
+    def sizeHint(self) -> QtCore.QSize:
+        size = super().sizeHint()
+        page = self.currentWidget()
+        if page is not None:
+            size.setHeight(self._frame_size(page.sizeHint()).height())
+        return size
+
+    def minimumSizeHint(self) -> QtCore.QSize:
+        size = super().minimumSizeHint()
+        page = self.currentWidget()
+        if page is not None:
+            size.setHeight(self._frame_size(page.minimumSizeHint()).height())
+        return size
+
+    def hasHeightForWidth(self) -> bool:
+        page = self.currentWidget()
+        return page is not None and page.hasHeightForWidth()
+
+    def heightForWidth(self, width: int) -> int:
+        if not self.hasHeightForWidth():
+            return -1
+        page = self.currentWidget()
+        frame_width = self._frame_size(QtCore.QSize(0, 0)).width()
+        page_width = max(0, width - frame_width)
+        return self._frame_size(QtCore.QSize(page_width, page.heightForWidth(page_width))).height()
+
+    def event(self, event: QtCore.QEvent) -> bool:
+        handled = super().event(event)
+        if event.type() == QtCore.QEvent.Type.LayoutRequest:
+            self.updateGeometry()
+        return handled
+
+
 class ProjectWidget(QtWidgets.QWidget):
     status_message = QtCore.pyqtSignal(str)
 
@@ -6406,7 +6456,7 @@ class ProjectWidget(QtWidgets.QWidget):
         nb_form.addRow("", self.lbl_nb_fixed)
 
         # Left-side processing tabs. Sessions/Panels remain visible below these.
-        self.left_options_tabs = QtWidgets.QTabWidget()
+        self.left_options_tabs = CurrentPageTabWidget()
         reg_page = QtWidgets.QWidget()
         reg_layout = QtWidgets.QVBoxLayout(reg_page)
         reg_layout.addWidget(stack_box)
