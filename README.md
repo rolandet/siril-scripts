@@ -14,6 +14,7 @@ It provides a Sirilic-like interface using the new Siril Python API that is full
 
 - **Exclude sessions from a stack.** In the **Sessions** list, uncheck one or more nights to compare stacks and identify a dataset that may be affecting image quality. This works with OSC, narrowband, and mosaic projects, including low-disk mosaics. Disabled sessions keep their frames and settings, and the checkboxes are saved with the project. Projects saved before v3.0.3 open with every session checked.
 - The processing tabs resize to fit their controls, so **Sessions** and **Panels** move up when you select a shorter tab.
+- **Mosaic border feathering** supports up to 2,000 px in both automatic and manual modes. Auto-calculate starts from half the estimated overlap on the frame's short edge.
 
 To compare results, save a copy of your baseline FITS file, uncheck the sessions you want to test, then click **Build Siril Script** and **Run in Siril**. Comparison runs use the standard output filename. If you re-enable a session that has never been prepared, run **Prepare Working Directory** before building.
 
