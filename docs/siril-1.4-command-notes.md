@@ -53,6 +53,8 @@ Resolution: do not rely on guessed command parameters. Validate against Siril 1.
 
 ## Current gotchas
 
+- Siril 1.4.4 caps the `stack -feather=` distance at 2,000 px. The automatic calculation and manual field use this ceiling. [Siril 1.4.4 command source](https://gitlab.com/free-astro/siril/-/blob/1.4.4/src/core/command.c#L8211-8226)
+
 - Mosaic mode intentionally disables pack sequences because Siril 1.4 cannot plate-solve packed FITSEQ/SER sequences in this workflow.
 - Enabling distortion correction also disables pack sequences. Generated scripts initially load `<sequence>_00001` for `platesolve -force -disto=platesolve_data.wcs`, then apply the saved SIP model with `register <sequence> ... -disto=file platesolve_data.wcs`. Managed low-disk runs can replace that initial reference as described below.
 - Normal multi-session distortion correction runs after `merge ... all_sessions`; the solve/register sequence is `load all_sessions_00001`, `parse $RA:ra$_$DEC:dec$`, `platesolve -force -disto=platesolve_data.wcs`, then `register all_sessions ... -disto=file platesolve_data.wcs`.

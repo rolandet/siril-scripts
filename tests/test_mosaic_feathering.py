@@ -1,8 +1,12 @@
 import importlib.util
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
+
+from PyQt6.QtTest import QTest
 
 
 SCRIPT_PATH = (
@@ -88,9 +92,70 @@ class FeatherCalculationTests(unittest.TestCase):
     def test_zero_overlap_disables_feathering(self):
         self.assertEqual(MODULE.calculate_mosaic_feather_px(5496, 3672, 0), 0)
 
-    def test_nonzero_overlap_preserves_clamp(self):
+    def test_large_frames_can_exceed_the_old_cap(self):
+        self.assertEqual(MODULE.calculate_mosaic_feather_px(8000, 6000, 20), 600)
+
+    def test_nonzero_overlap_respects_the_minimum_and_siril_limit(self):
         self.assertEqual(MODULE.calculate_mosaic_feather_px(100, 100, 1), 20)
-        self.assertEqual(MODULE.calculate_mosaic_feather_px(10000, 10000, 50), 300)
+        self.assertEqual(MODULE.calculate_mosaic_feather_px(10000, 10000, 50), 2000)
+
+
+class ManualFeatheringTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        cls.app = MODULE.QtWidgets.QApplication.instance() or MODULE.QtWidgets.QApplication([])
+
+    def test_keyboard_entry_is_used_by_the_project_and_script(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(MODULE, "s", None), patch.object(
+            MODULE.ProjectWidget, "_detect_siril_home_dir", return_value=tmp
+        ):
+            widget = MODULE.ProjectWidget()
+            try:
+                widget.show()
+                widget.left_options_tabs.setCurrentIndex(1)
+                widget.chk_mosaic_enabled.setChecked(True)
+                self.app.processEvents()
+                feather = widget.sp_mosaic_feather
+                self.assertFalse(feather.isEnabled())
+                widget.chk_link_feather.setChecked(False)
+                self.assertTrue(feather.isEnabled())
+
+                feather.setFocus()
+                feather.selectAll()
+                QTest.keyClicks(feather, "2000")
+                self.assertEqual(feather.lineEdit().text(), "2000")
+                project_file = str(Path(tmp) / "mosaic.json")
+                widget.project.project_file = project_file
+                self.assertTrue(widget.save_project())  # The field still has focus.
+                self.assertEqual(widget.project.mosaic_feather_px, 2000)
+                self.assertFalse(widget.project.link_feather_to_overlap)
+                self.assertIn("2000 px", widget.lbl_mosaic_feather_status.text())
+
+                widget.chk_link_feather.setChecked(True)
+                self.assertTrue(widget.load_project_file(project_file))
+                self.assertFalse(widget.chk_link_feather.isChecked())
+                self.assertEqual(feather.value(), 2000)
+                project = widget.project
+                panel_ids = ("P1", "P2")
+                session = project.sessions[0]
+                session.panels = [MODULE.Panel(panel_id=pid) for pid in panel_ids]
+                for pid in panel_ids:
+                    lights = Path(tmp) / session.name / pid / "lights"
+                    lights.mkdir(parents=True)
+                    (lights / "light.fit").write_bytes(_normal_fits(5496, 3672))
+                script = MODULE.SirilCommandBuilder(project).build()
+                stack = next(line for line in script.splitlines() if line.startswith("stack r_mosaic_"))
+                self.assertIn("-feather=2000", stack.split())
+
+                QTest.keyClick(feather, MODULE.QtCore.Qt.Key.Key_Up)
+                self.assertEqual(feather.value(), 2000)
+                QTest.keyClick(feather, MODULE.QtCore.Qt.Key.Key_Down)
+                self.assertEqual(feather.value(), 1999)
+            finally:
+                widget.close()
+                widget.deleteLater()
+                self.app.processEvents()
 
 
 class MosaicCommandTests(unittest.TestCase):
@@ -108,11 +173,11 @@ class MosaicCommandTests(unittest.TestCase):
             comp_state=[0],
             set_comp_if_needed=lambda *_args: None,
             safe_slug=lambda name: name.replace(" ", "_"),
-            feather_px=220,
+            feather_px=MODULE.calculate_mosaic_feather_px(8000, 6000, 20),
             overlap_norm=True,
         )
         stack_line = next(line for line in lines if line.startswith("stack r_mosaic_"))
-        self.assertIn("-feather=220", stack_line)
+        self.assertIn("-feather=600", stack_line.split())
         self.assertIn("-overlap_norm", stack_line)
         self.assertFalse(any(line.lstrip().lower().startswith("echo ") for line in lines))
 

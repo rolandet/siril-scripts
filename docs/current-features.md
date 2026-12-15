@@ -208,7 +208,7 @@ Mosaic mode is marked experimental. It supports:
 - Normalize on overlaps.
 - Border feathering in pixels, with manual entry available as an override.
 - Automatic feathering from overlap percentage is enabled by default because capture plans such as N.I.N.A. express mosaic overlap as a percentage. The UI shows the derived pixel calculation, refreshes it when lights or overlap change, and validates it again before script generation.
-- The automatic value is half of the overlap band on the frame's short edge, clamped to `20-300 px` for non-zero overlaps; `0%` produces `0 px`.
+- The automatic value is half of the overlap band on the frame's short edge, with a 20 px minimum for non-zero overlaps and a 2,000 px maximum. Zero overlap gives 0 px. Manual values can range from 0 to 2,000 px.
 - Representative lights are checked across populated panels. Standard FITS and FPACK tile-compressed FITS headers are supported, and later lights are tried if an earlier file is missing or unreadable. Mixed frame sizes are reported and the smallest short edge is used conservatively.
 - Drizzle per panel.
 - Distortion correction during per-panel registration, enabled by default and user-controllable.

@@ -34,6 +34,8 @@ All notable user-facing changes to this project should be documented here.
 
 ### Changed
 
+- Raised the automatic and manual mosaic border feathering limits to 2,000 px. Automatic feathering still uses half the estimated overlap on the frame's short edge.
+
 - Updated the master release script `Rolandet-OSC-Stacking.py` to version 3.0.3 and created the matching `osc-multi-night-with-mosiac-extract-HaOIII-stacking-v3.0.3.py`.
 - Low-disk GZIP2 background-extraction and registration checks now estimate output sizes from up to 24 existing compressed RGB32 frames, using the least compressible sample plus growth and stage margins. The configured free-space reserve remains unchanged; unsuitable samples, input copies and uncompressed final products retain uncompressed budgets. Disk-space messages distinguish estimated additional free space from the conservative total footprint. Rebuild exported scripts to update their captured workers.
 
@@ -70,6 +72,10 @@ All notable user-facing changes to this project should be documented here.
 - Sequence packing is forced off while distortion correction is enabled because the Siril 1.4 plate-solving workflow requires unpacked FITS sequences.
 
 ### Fixed
+
+- Kept the Sessions and Panels boxes at a fixed height with room for seven visible rows in each list.
+
+- Made the Mosaic Processing **Border Feathering (px)** field accept typed values in manual mode.
 
 - Made the processing tabs resize to the selected tab's contents so the Sessions and Panels boxes move up when a shorter tab is selected.
 

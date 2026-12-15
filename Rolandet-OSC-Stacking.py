@@ -1022,18 +1022,22 @@ def _mosaic_light_path_candidates(p) -> list[tuple[str, list[str]]]:
     return candidates_by_owner
 
 
+# Siril 1.4's stack command caps the feathering distance at 2000 pixels.
+MAX_MOSAIC_FEATHER_PX = 2000
+
+
 def calculate_mosaic_feather_px(width: int, height: int, overlap_percent: float) -> int:
     """Convert capture-plan overlap into Siril feathering pixels.
 
-    Feather half of the overlap band, preserving the historical 20-300 px clamp
-    for non-zero overlaps. A zero-percent overlap produces zero feathering.
+    Use half the overlap band with a 20 px minimum for non-zero overlap.
+    A zero-percent overlap produces zero feathering.
     """
     short_edge = min(max(0, int(width)), max(0, int(height)))
     overlap_percent = max(0.0, float(overlap_percent))
     if short_edge <= 0 or overlap_percent <= 0:
         return 0
     overlap_px = round(short_edge * overlap_percent / 100.0)
-    return max(20, min(300, round(overlap_px * 0.5)))
+    return max(20, min(MAX_MOSAIC_FEATHER_PX, round(overlap_px * 0.5)))
 
 # -----------------------------
 # Siril console bridge
@@ -6373,8 +6377,14 @@ class ProjectWidget(QtWidgets.QWidget):
         mosaic_form.addWidget(self.chk_mosaic_maximize, 8, 2, 1, 2)
         mosaic_form.addWidget(self.chk_mosaic_overlap_norm, 8, 0, 1, 2)
 
-        mosaic_form.addWidget(QtWidgets.QLabel("Border Feathering:"), 6, 0)
-        self.sp_mosaic_feather = QtWidgets.QSpinBox(); self.sp_mosaic_feather.setRange(0, 500); self.sp_mosaic_feather.setSuffix(" px"); self.sp_mosaic_feather.setValue(50)
+        mosaic_form.addWidget(QtWidgets.QLabel("Border Feathering (px):"), 6, 0)
+        self.sp_mosaic_feather = QtWidgets.QSpinBox()
+        self.sp_mosaic_feather.setRange(0, MAX_MOSAIC_FEATHER_PX)
+        self.sp_mosaic_feather.setValue(50)
+        self.sp_mosaic_feather.setKeyboardTracking(False)
+        self.sp_mosaic_feather.setToolTip(
+            f"In manual mode, type a value from 0 to {MAX_MOSAIC_FEATHER_PX:,} pixels or use the arrows."
+        )
         mosaic_form.addWidget(self.sp_mosaic_feather, 6, 1)
         self.chk_link_feather = QtWidgets.QCheckBox("Auto-calculate feathering from Overlap %")
         self.chk_link_feather.setChecked(True)
@@ -6491,7 +6501,7 @@ class ProjectWidget(QtWidgets.QWidget):
                            QtWidgets.QSizePolicy.Policy.Preferred)
         sv = QtWidgets.QVBoxLayout(sessions_box)
         sv.addWidget(QtWidgets.QLabel("Check the sessions to include in the stack."))
-        sv.addWidget(self.sessions_list, 1)
+        sv.addWidget(self.sessions_list)
         sbtns = QtWidgets.QHBoxLayout()
         sbtns.addWidget(self.btn_add_sess)
         sbtns.addWidget(self.btn_remove_sess)
@@ -6507,11 +6517,12 @@ class ProjectWidget(QtWidgets.QWidget):
         panels_box.setSizePolicy(QtWidgets.QSizePolicy.Policy.Preferred,
                          QtWidgets.QSizePolicy.Policy.Preferred)
         pv = QtWidgets.QVBoxLayout(panels_box)
-        pv.addWidget(self.lst_panels, 1)
+        pv.addWidget(self.lst_panels)
         pbtns = QtWidgets.QHBoxLayout()
         pbtns.addWidget(self.btn_add_panel)
         pbtns.addWidget(self.btn_remove_panel)
         pv.addLayout(pbtns)
+        pv.addStretch(1)
 
         sp_h.addWidget(sessions_box, 1)
         sp_h.addWidget(panels_box, 1)
@@ -6522,6 +6533,8 @@ class ProjectWidget(QtWidgets.QWidget):
         # 1) LEFT column content → put your existing left_form into a widget
         left_col = QtWidgets.QVBoxLayout()
         left_col.addLayout(left_form)
+        # Keep the form compact when the scroll area grows vertically.
+        left_col.addStretch(1)
 
         left_container = QtWidgets.QWidget()
         left_container.setLayout(left_col)
@@ -6576,7 +6589,7 @@ class ProjectWidget(QtWidgets.QWidget):
         main.addWidget(splitter, 1)
         main.addWidget(self.lbl_run_mode)
         main.addLayout(bottom)
-        self._set_initial_list_heights(rows=6)
+        self._set_session_panel_list_heights()
 
         # ---------------- Wiring ----------------
         self.btn_workdir.clicked.connect(self.pick_workdir)
@@ -6664,6 +6677,7 @@ class ProjectWidget(QtWidgets.QWidget):
         self.chk_link_feather.toggled.connect(self._on_feather_auto_toggled)
         # Mark dirty when user changes feather manually
         self.sp_mosaic_feather.valueChanged.connect(self._on_manual_feather_changed)
+        self.sp_mosaic_feather.lineEdit().textEdited.connect(self.mark_dirty)
         self.sp_mosaic_feather.valueChanged.connect(self.mark_dirty)        
         self.chk_mosaic_bg.toggled.connect(self.mark_dirty)
         self.chk_mosaic_maximize.toggled.connect(self.mark_dirty)
@@ -6792,45 +6806,24 @@ class ProjectWidget(QtWidgets.QWidget):
 
         return None
 
-    def _set_initial_list_heights(self, rows: int = 6):
-        """
-        Set initial visible rows for the Sessions and Panels lists.
-        On shorter screens, reduce rows to avoid pushing the window taller than the display.
-        """
-        # Detect available screen height (fallback to 1080 if unavailable)
-        try:
-            avail_h = QtGui.QGuiApplication.primaryScreen().availableGeometry().height()
-        except Exception:
-            avail_h = 1080
+    def _set_session_panel_list_heights(self):
+        """Fit seven complete rows at the current Qt font and style."""
+        samples = (
+            (self.sessions_list, self._session_item(Session(name="Session"))),
+            (self.lst_panels, QtWidgets.QListWidgetItem("Panel")),
+        )
+        for item_list, sample in samples:
+            item_list.ensurePolished()
+            item_list.setUniformItemSizes(True)
+            # These lists start empty. Measure a row with the same style as real items.
+            item_list.addItem(sample)
+            row_height = item_list.sizeHintForRow(0)
+            item_list.takeItem(0)
 
-        # Adjust target rows for shorter screens
-        # ~900px tall (common after taskbar on 1080p) -> 4 rows; <=800px -> 3 rows
-        if avail_h <= 800:
-            rows = min(rows, 3)
-        elif avail_h <= 900:
-            rows = min(rows, 4)
-
-        def _min_height_for_rows(lst: QtWidgets.QListWidget, n_rows: int) -> int:
-            # Try to get a real row height; if list is empty, estimate from font metrics
-            rh = lst.sizeHintForRow(0)
-            if rh <= 0:
-                rh = lst.fontMetrics().height() + 8  # small padding fudge
-            extra = lst.frameWidth() * 2 + 6        # borders/margins
-            return rh * n_rows + extra
-
-        # Keep row heights consistent
-        self.sessions_list.setUniformItemSizes(True)
-        self.lst_panels.setUniformItemSizes(True)
-
-        # Apply minimum heights so ~rows items are visible without scrolling initially
-        self.sessions_list.setMinimumHeight(_min_height_for_rows(self.sessions_list, rows))
-        self.lst_panels.setMinimumHeight(_min_height_for_rows(self.lst_panels, rows))
-
-        # Optional: cap maximum to avoid growing too tall on very large screens
-        # (comment out if you prefer them to grow freely)
-        max_rows = max(rows, 8)
-        self.sessions_list.setMaximumHeight(_min_height_for_rows(self.sessions_list, max_rows))
-        self.lst_panels.setMaximumHeight(_min_height_for_rows(self.lst_panels, max_rows))
+            # Allow horizontal scrolling for long names without clipping the last row.
+            frame_height = 2 * item_list.frameWidth()
+            scrollbar_height = item_list.horizontalScrollBar().sizeHint().height()
+            item_list.setFixedHeight(7 * row_height + frame_height + scrollbar_height)
 
     def _update_stack_parameter_controls(self, idx: int):
         needs_sigma = idx in (0, 1)
@@ -7782,6 +7775,8 @@ class ProjectWidget(QtWidgets.QWidget):
             self.pack_thresh.setEnabled(pm_idx == 3)
 
             # --- Mosaic ---
+            # Restore the mode before changing controls that can recalculate feathering.
+            self.chk_link_feather.setChecked(p.link_feather_to_overlap)
             self.chk_mosaic_enabled.setChecked(p.mosaic_enabled)
             self.chk_link_feather.setEnabled(p.mosaic_enabled)
             self._enforce_pack_compatibility()
@@ -7805,7 +7800,6 @@ class ProjectWidget(QtWidgets.QWidget):
             self.chk_mosaic_maximize.setChecked(getattr(p, 'mosaic_maximize_framing', True))
             self.chk_mosaic_overlap_norm.setChecked(p.mosaic_overlap_norm)
             self.sp_mosaic_feather.setValue(p.mosaic_feather_px)
-            self.chk_link_feather.setChecked(p.link_feather_to_overlap)
             self.chk_mosaic_drizzle_panel.setChecked(p.mosaic_drizzle_per_panel)
             self._update_feather_from_overlap()            
 
@@ -7914,8 +7908,10 @@ class ProjectWidget(QtWidgets.QWidget):
         p.panel_background_extraction = self.chk_mosaic_bg.isChecked()
         p.mosaic_maximize_framing = self.chk_mosaic_maximize.isChecked()
         p.mosaic_overlap_norm = self.chk_mosaic_overlap_norm.isChecked()
-        p.mosaic_feather_px = self.sp_mosaic_feather.value()
         p.link_feather_to_overlap = self.chk_link_feather.isChecked()
+        if p.mosaic_enabled and not p.link_feather_to_overlap:
+            self.sp_mosaic_feather.interpretText()
+        p.mosaic_feather_px = self.sp_mosaic_feather.value()
         p.mosaic_drizzle_per_panel = self.chk_mosaic_drizzle_panel.isChecked()
 
         p.pack_sequences_mode = self.pack_mode.currentText().split()[0].lower()

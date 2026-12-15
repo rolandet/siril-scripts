@@ -65,7 +65,7 @@ Use this checklist before considering code changes complete. For documentation-o
 - [ ] Mosaic mode still disables pack sequences.
 - [ ] New mosaic projects default to automatic feathering from overlap percentage; existing saved manual/automatic choices are preserved.
 - [ ] Automatic feathering updates immediately when overlap or representative light frames change, without requiring preparation, and the pixel field is read-only while automatic mode is enabled.
-- [ ] Automatic feathering uses half of the overlap band on the frame's short edge, returns `0 px` for `0%`, and preserves the `20-300 px` clamp for non-zero overlap.
+- [ ] Automatic feathering uses half of the overlap band on the frame's short edge, returns `0 px` for `0%`, and keeps non-zero results within 20 to 2,000 px. Verify that manual values up to 2,000 px survive saving and reopening the project.
 - [ ] Script generation recalculates automatic feathering and stops with a clear warning if no readable FITS light geometry is available.
 - [ ] Automatic feathering reads standard FITS and FPACK tile-compressed FITS geometry, and falls through to later lights when an earlier header is unreadable.
 - [ ] Mixed mosaic frame sizes are reported and use the smallest short edge conservatively.
